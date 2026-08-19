@@ -1,2 +1,37 @@
-# fibrillar-adhesive
-Numerical implementation for simulating the detachment of bio-inspired fibrillar adhesives consisting of discrete fibrils supported by an elastic half-space, with the possibility of including defects and misalignment angles. This repository is an accessible educational tool for students and researchers in contact mechanics.
+# Fibrillar adhesive simulation
+
+This repository contains Python and MATLAB implementations for simulating the detachment of bio-inspired fibrillar adhesives consisting of discrete fibrils supported by an elastic half-space, with the possibility of including defects and misalignment angles.
+This repository is meant as an accessible tool to understand and investigate how surface defects, varying geometries, and specific physical parameters affect the maximum adhesive force and displacement during a quasi-static pull-off event.
+
+## Key Features
+
+* **Code architecture:** The codebase is separated into dedicated modules for geometry generation, mechanical kernel construction, solver execution, and output logging.
+
+* **Geometries:** Users can generate square or triangular fibril lattices configured in circular or square shapes.
+
+* **Imperfections:** It is possible to introduce a macroscopic circular defect, specifying the exact area ratio and coordinate location. Moreover, one can consider misalignment between the rigid surface and the fibrils.
+
+* **Solvers:** Features an event-driven engine that utilizes either a direct Matrix method or a Fast Fourier Transform (FFT-PCG) solver. The FFT method is automatically recommended for high fibril counts to ensure optimal performance.
+
+* **Data export:** It allows the user to save simulation states, topology, and force-displacement arrays for future analysis.
+
+
+## 🛠️ Installation & Requirements
+### MATLAB
+Codes were developed and tested with MATLAB R2025b on Ubuntu 24.04.
+
+### Python
+Codes were developed and tested with Python 3.12.3 on Ubuntu 24.04 and libraries as detailed in requirements.txt, i.e.,
+
+You can install the used packages via
+```bash
+pip install -r requirements.txt
+```
+
+### Graphical User Interface (GUI) for the Python version
+
+The Python implementation features an interactive GUI built with Tkinter. It allows users to easily input geometry, adjust defect mapping, and tweak physical parameters like dimensionless spacing and Poisson's ratio. Once the simulation runs, the application renders the adhesive topology and the resulting force-displacement curve in dedicated tabs.
+
+<img width="974" height="866" alt="Python_gui" src="https://github.com/user-attachments/assets/549b45b0-ea7e-4bfd-88d2-4defc24c9572" />
+
+<img width="974" height="866" alt="Python_gui_2" src="https://github.com/user-attachments/assets/caeb1c07-693d-455b-8419-86d1de28dd0a" />
