@@ -1,9 +1,9 @@
 # Fibrillar adhesive simulation
 
-This repository contains Python and MATLAB implementations for simulating the detachment of bio-inspired fibrillar adhesives consisting of discrete fibrils supported by an elastic half-space, with the possibility of including defects and misalignment angles.
+This repository contains Python and MATLAB implementations for simulating the detachment of bio-inspired fibrillar adhesives consisting of discrete fibrils supported by an elastic half-space, with the possibility of including defects and misalignment.
 This repository is meant as an accessible tool to understand and investigate how surface defects, varying geometries, and specific physical parameters affect the maximum adhesive force and displacement during a quasi-static pull-off event.
 
-## Key Features
+## 📊 Key Features
 
 * **Code architecture:** The codebase is separated into dedicated modules for geometry generation, mechanical kernel construction, solver execution, and output logging.
 
@@ -13,7 +13,7 @@ This repository is meant as an accessible tool to understand and investigate how
 
 * **Solvers:** Features an event-driven engine that utilizes either a direct Matrix method or a Fast Fourier Transform (FFT-PCG) solver. The FFT method is automatically recommended for high fibril counts to ensure optimal performance.
 
-* **Data export:** It allows the user to save simulation states, topology, and force-displacement arrays for future analysis.
+* **Data export:** It is possible to save simulation states, topology, and force-displacement arrays for future analysis.
 
 
 ## 🛠️ Installation & Requirements
@@ -28,10 +28,13 @@ You can install the used packages via
 pip install -r requirements.txt
 ```
 
-### Graphical User Interface (GUI) for the Python version
+### 🚀 Graphical User Interface (GUI) for the Python version
 
 The Python implementation features an interactive GUI built with Tkinter. It allows users to easily input geometry, adjust defect mapping, and tweak physical parameters like dimensionless spacing and Poisson's ratio. Once the simulation runs, the application renders the adhesive topology and the resulting force-displacement curve in dedicated tabs.
 
 <img width="974" height="866" alt="Python_gui" src="https://github.com/user-attachments/assets/549b45b0-ea7e-4bfd-88d2-4defc24c9572" />
 
 <img width="974" height="866" alt="Python_gui_2" src="https://github.com/user-attachments/assets/caeb1c07-693d-455b-8419-86d1de28dd0a" />
+
+## 📝 Citation
+If you find this code or our methodology useful in your research, please consider citing our paper: TO APPEAR
