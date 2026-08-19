@@ -15,13 +15,26 @@ This repository is meant as an accessible tool to understand and investigate how
 
 * **Data export:** It is possible to save simulation states, topology, and force-displacement arrays for future analysis.
 
+## 📂 Code structure
+The code consists of four functional modules (geometry, kernel, solver, and output) and the main execution script.
+
+```bash
+/Fibrillar adhesion model
+|-- /modules                    
+|   |-- geometry.m              % Module 1: generate grids and masks
+|   |-- kernel.m                % Module 2: construction of matrix/kernel
+|   |-- solver.m                % Module 3: event-driven loop
+|   |-- output.m                % Module 4: plot and save
+|-- main.m                      % Setup problem and run solver
+\end{verbatim}
+```
 
 ## 🛠️ Installation & Requirements
 ### MATLAB
-Codes were developed and tested with MATLAB R2025b on Ubuntu 24.04.
+The code was developed and tested with MATLAB R2025b on Ubuntu 24.04.
 
 ### Python
-Codes were developed and tested with Python 3.12.3 on Ubuntu 24.04 and libraries as detailed in requirements.txt, i.e.,
+The code was developed and tested with Python 3.12.3 on Ubuntu 24.04 and libraries as detailed in requirements.txt, i.e.,
 
 You can install the used packages via
 ```bash
