@@ -29,7 +29,7 @@ function S = solver(P, G, K)
     
     % Pre-calculate the TILT component of displacement
     % u_tilt = -x*tan(theta_xz) - y*tan(theta_yz)
-    u_tilt_full = build_tilt_displacement(P, G);
+    u_tilt_full = build_tilt_displacement(P, G, K);
     
     % Pre-calculate the FLAT component
     u_flat_full = ones(G.N_grid, 1);
@@ -124,7 +124,7 @@ end
 % =========================================================================
 % HELPER: Tilt displacement vector construction
 % =========================================================================
-function u_vec = build_tilt_displacement(P, G)
+function u_vec = build_tilt_displacement(P, G, K)
     % G.coords contains centered physical coordinates (0 is at center)
     % We shift origin to corner/leading edge, i.e.,  
     % the point that touches first is at coordinate 0.
@@ -139,7 +139,7 @@ function u_vec = build_tilt_displacement(P, G)
     Y_ref = Y_phys - min(Y_phys);
     
     % Calculate tilt based on this corner-referenced system
-    u_vec = - P.d_a * P.q * (X_ref * tan(P.theta_xz) + Y_ref * tan(P.theta_yz));
+    u_vec = - P.d_a * P.q * K.alpha_hat * (X_ref * tan(P.theta_xz) + Y_ref * tan(P.theta_yz));
 end
 
 function f_full = map_to_full(f_sub, mask, N)
@@ -190,12 +190,13 @@ function f_full = solve_fft_pcg(G, K, mask_attached, u_unit_full)
     
     % Setup preconditioner (diagonal scaling)
     % We use the diagonal term (fibril compliance + self-term)
-    % K.C_fib is the fibril compliance. Self-term is 16/(3pi).
-    diag_term = K.C_fib(mask_attached) + 16/(3*pi);
+    % K.C_fib is the fibril compliance.
+    diag_term = K.C_fib(mask_attached) + K.alpha_hat * 16/(3*pi);
     M_fun = @(r) r ./ diag_term;
     
     % Run PCG
-    [f_iter, ~] = pcg(A_fun, b, 1e-6, 200, M_fun);
+    [f_iter, flag, relres, ~] = pcg(A_fun, b, 1e-6, 200, M_fun);
+    if flag ~= 0, warning('PCG did not converge: flag=%d, relres=%.2e', flag, relres); end
     
     % Map result to full grid
     f_full = zeros(G.N_grid, 1);
