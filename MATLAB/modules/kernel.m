@@ -13,26 +13,23 @@ function K = kernel(P, G)
 %       .C_matrix   : [N_active x N_active] Dense matrix (if Method='Matrix')
 %       .fft_kernel : [2Nx x 2Ny] Fourier transform of BL kernel (if Method='FFT')
 %       .map_active_indices: map active indices to full grid
+%       .alpha_hat  : coefficient alpha*(1-nu)*p*d_a/n
 
     fprintf('Kernel: Building elasticity model using %s method...\n', P.method);
 
     % --- 1. Effective fibril compliance (diagonal term) ---
-    if P.alpha == 0
-        h_a_eff = 1.0; % Stiff limit case
-    else
-        if strcmpi(P.fib_distr, 'triang')
-            p = sqrt(3);
-        else
-            p = 2;
-        end
-        h_a_eff = (1+P.nu)*P.n/(p*P.alpha*P.d_a);
-    end
-    % Initialize full vector (including passive points)
-    h_a_vec = h_a_eff * ones(G.N_grid, 1);
-    % Identify active fibrils
+    K.C_fib = ones(G.N_grid, 1);
+
     idx_active = find(G.mask_active);
     coords_act = G.coords(idx_active, :);
     N_act = G.N_active;
+    if strcmpi(P.fib_distr, 'triang')
+        p = sqrt(3);
+    else
+        p = 2;
+    end
+    K.alpha_hat = P.alpha * (1-P.nu) * p * P.d_a / P.n;
+
     % Graded stiffness implementation
     if P.GRAD
         fprintf('Kernel: Applying graded stiffness optimization...\n');
@@ -51,18 +48,16 @@ function K = kernel(P, G)
         psi_avg = mean(psi);
         x_avg = mean(coords_act(:,1));
         y_avg = mean(coords_act(:,2));
-        correction = (1 - P.nu^2) * ( ...
+        correction = K.alpha_hat*( ...
             (psi_avg - psi) + ... % Compensation for lack of neighbors (edge effect)
             P.q * P.d_a * ( ...               % Compensation for tilt/misalignment
                 (x_avg - coords_act(:,1)) * tan(P.theta_xz) + ...
                 (y_avg - coords_act(:,2)) * tan(P.theta_yz) ));
-        h_a_vec(idx_active) = h_a_vec(idx_active) + correction;
+        K.C_fib(idx_active) = K.C_fib(idx_active) + correction;
     end
 
     % Zero out stiffness for detached fibrils
-    h_a_vec(G.mask_passive) = 0;
-    % Convert height to dimensionless compliance C_fib = h_a / (1-nu^2)
-    K.C_fib = h_a_vec / (1 - P.nu^2);
+    K.C_fib(G.mask_passive) = 0;
 
     if strcmpi(P.method, 'Matrix')
         % --- 2a. MATRIX MODE: Direct matrix assembly ---
@@ -71,22 +66,20 @@ function K = kernel(P, G)
         C = zeros(N_act, N_act);  % Initialize Matrix
         C(1:N_act+1:end) = K.C_fib(idx_active); % fib compliance on diagonal
 
-        if ~P.RBL  % If NOT Rigid, add the Backing Layer terms
-            % Compute pairwise distances
-            dx = coords_act(:,1) - coords_act(:,1)';
-            dy = coords_act(:,2) - coords_act(:,2)';
-            dist = sqrt(dx.^2 + dy.^2);
+        % Compute pairwise distances
+        dx = coords_act(:,1) - coords_act(:,1)';
+        dy = coords_act(:,2) - coords_act(:,2)';
+        dist = sqrt(dx.^2 + dy.^2);
                 
-            % Off-Diagonal: Backing Layer Interaction 1/(d_a * r)
-            mask_off_diag = dist > 1e-9;
-            C(mask_off_diag) = 1 ./ (P.d_a * dist(mask_off_diag));
+        % Off-Diagonal: Backing Layer Interaction 1/(d_a * r)
+        mask_off_diag = dist > 1e-9;
+        C(mask_off_diag) = K.alpha_hat./(P.d_a * dist(mask_off_diag));
         
-            % Diagonal: Add Backing Layer Self-Term = 16 / (3*pi)
-            bl_self = 16 / (3*pi);
+        % Diagonal: Add Backing Layer Self-Term = 16 / (3*pi)
+        bl_self = K.alpha_hat*16 / (3*pi);
         
-            % Add diagonal terms
-            C(1:N_act+1:end) = C(1:N_act+1:end) + bl_self;
-        end
+        % Add diagonal terms
+        C(1:N_act+1:end) = C(1:N_act+1:end) + bl_self;
 
         K.C_matrix = C;
         K.map_active_indices = idx_active; % To map back to full grid
@@ -111,18 +104,16 @@ function K = kernel(P, G)
         end
 
         C_kernel = zeros(size(X));
-
-        if ~P.RBL % If NOT Rigid, compute the kernel values
-            % Calculate Green's function
-            R_dimless = P.d_a * sqrt(X_phys.^2 + Y_phys.^2);
         
-            % Off-center: 1/r
-            mask_valid = R_dimless > 1e-9;
-            C_kernel(mask_valid) = 1 ./ R_dimless(mask_valid);
+        % Calculate Green's function
+        R_dimless = P.d_a * sqrt(X_phys.^2 + Y_phys.^2);
         
-            % Center: Singularity correction 16/(3pi)
-            C_kernel(Ny, Nx) = 16 / (3*pi);
-        end
+        % Off-center: 1/r
+        mask_valid = R_dimless > 1e-9;
+        C_kernel(mask_valid) = K.alpha_hat ./ R_dimless(mask_valid);
+        
+        % Center: Singularity correction 16/(3pi)
+        C_kernel(Ny, Nx) = K.alpha_hat * 16 / (3*pi);
 
         % Fourier transform with padding
         K.N_fft_x = 2 * Nx; K.N_fft_y = 2 * Ny;
