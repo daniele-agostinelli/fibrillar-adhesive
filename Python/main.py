@@ -41,16 +41,20 @@ def run_simulation(P):
     Returns:
         tuple: A tuple containing the simulation results (G, S) or (None, None) if the defect is too large.
     """
+
     # =========================================================================
     # 1.2. SETUP (Derived physics)
     # =========================================================================
+    # Enforce physical consistency: RBL and beta=1 are the same state
+    if P.get('RBL', False):
+        P['beta_target'] = 1.0
+
     # Calculate alpha from target beta
-    if P['beta_target'] == 1:
-        P['alpha'] = 0
+    if P['beta_target'] == 1.0:
+        P['alpha'] = 0.0
     else:
         # Solve nonlinear relation beta = f(alpha) using fsolve
         func = lambda x: beta_fun(x) - P['beta_target']
-        # fsolve returns an array, so we take the first element
         P['alpha'] = fsolve(func, x0=1.0)[0]
 
     P['beta'] = beta_fun(P['alpha'])
@@ -88,7 +92,7 @@ def main():
     P = {}
 
     # Geometry
-    P['n'] = 100        # Fibrils along diameter
+    P['n'] = 25        # Fibrils along diameter
     P['theta_xz'] = np.deg2rad(0)  # Misalignment angle in radians
     P['theta_yz'] = np.deg2rad(0)  # Misalignment angel in radians
     P['fib_distr'] = "square"  # Lattice type: 'square' or 'triang'
@@ -103,12 +107,11 @@ def main():
     P['nu'] = 0.5             # Poisson's ratio
     P['f_c'] = -np.inf        # Critical buckling load (0 for ideally slender fibrils, -np.inf for ideally short fibrils (no buckling))
     P['q'] = 1                # Force scale (q=pi*a^2*E/((1-nu^2)*f_max))
-    P['RBL'] = False          # Rigid Backing Layer flag
     P['GRAD'] = False         # Graded stiffness flag
 
     # Solver Settings
     P['method'] = "FFT"       # Solver: 'Matrix' or 'FFT'
-    P['beta_target'] = 1.1    # Target compliance (beta)
+    P['beta_target'] = 1.1    # Target compliance (beta) # beta=1 means 'RBL' (Rigid Backing Layer)
 
     G, S = run_simulation(P)
 
