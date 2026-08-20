@@ -25,10 +25,10 @@ addpath('modules');
 P = struct();
 
 % Geometry
-P.n = 20;        % Fibrils along diameter
+P.n = 25;        % Fibrils along diameter
 P.theta_xz = 0;  % Misalignment angle
 P.theta_yz = 0;
-P.fib_distr = "square"; % Lattice type: 'square' or 'triang'
+P.fib_distr = "triang"; % Lattice type: 'square' or 'triang'
 P.shape = "circ";     % Adhesive shape: 'circ', 'square'
 
 % Defect location and size
@@ -40,13 +40,11 @@ P.d_a = 2.5;            % Dimensionless fibril spacing
 P.nu = 0.5;             % Poisson's ratio
 P.f_c = 0;              % Critical buckling load
 P.q = 1;                % Force scale (pi * a^2 * E_star) / f_max
-% Rigid backing layer and Graded stiffness: activate only one of the two
-P.RBL = false;          % Rigid Backing Layer flag
-P.GRAD = false;         % Graded stiffness flag
+P.GRAD = false;          % Graded stiffness flag
 
 % Solver settings
-P.method = "Matrix";    % Solver: 'Matrix' or 'FFT'
-P.beta_target = 1.1;    % Target compliance (beta)
+P.method = "FFT";    % Solver: 'Matrix' or 'FFT'
+P.beta_target = 1.2;    % Target compliance (beta)
 
 % =========================================================================
 % 1.2. SETUP (derived physics)
