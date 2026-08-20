@@ -78,7 +78,7 @@ def _solve_fft_pcg(G, K, mask_attached, u_unit_full):
 
     A = LinearOperator((n_active, n_active), matvec=A_fun)
 
-    diag_term = K['C_fib'][mask_attached] + 16 / (3 * np.pi)
+    diag_term = K['C_fib'][mask_attached] + K['alpha_hat'] * 16 / (3 * np.pi)
 
     def M_fun(r):
         return r / diag_term
@@ -86,7 +86,7 @@ def _solve_fft_pcg(G, K, mask_attached, u_unit_full):
     M = LinearOperator((n_active, n_active), matvec=M_fun)
 
     # Note: Scipy's cg returns a tuple (x, info)
-    f_iter, info = cg(A, b, rtol=1e-6, atol=1e-8, maxiter=200, M=M)
+    f_iter, info = cg(A, b, rtol=1e-8, atol=1e-10, maxiter=200, M=M)
     if info != 0:
         print(f"Warning: cg did not converge. Info: {info}")
 
@@ -120,7 +120,7 @@ def solver(P, G, K):
     u_hist = [0]
     F_hist = [0]
 
-    u_tilt_full = _build_tilt_displacement(P, G)
+    u_tilt_full = K['alpha_hat'] * _build_tilt_displacement(P, G)
     u_flat_full = np.ones(G['N_grid'])
 
     while np.sum(~mask_detached) > 0:
