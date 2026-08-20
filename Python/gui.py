@@ -253,6 +253,38 @@ class MainApplication(tk.Frame):
         # Apply initial state on startup
         self.update_defect_ui_state()
 
+    def _toggle_rbl(self):
+        """Disables the beta input when RBL is active and manages mutual exclusivity."""
+        if self.rbl_var.get():
+            self.beta_target_var.set("1.0")
+            self.beta_entry.config(state="disabled")
+            if self.grad_var.get():
+                self.grad_var.set(False)
+        else:
+            self.beta_entry.config(state="normal")
+            try:
+                # Restore default beta if currently set to 1.0
+                if abs(float(self.beta_target_var.get()) - 1.0) < 1e-6:
+                    self.beta_target_var.set("1.1")
+            except ValueError:
+                self.beta_target_var.set("1.1")
+
+    def _toggle_grad(self):
+        """Manages mutual exclusivity with RBL when Graded Stiffness is checked."""
+        if self.grad_var.get() and self.rbl_var.get():
+            self.rbl_var.set(False)
+            self._toggle_rbl()
+
+    def _on_beta_change(self, event=None):
+        """Triggers RBL when user finishes typing and inputs 1 or 1.0."""
+        try:
+            val = float(self.beta_target_var.get())
+            if abs(val - 1.0) < 1e-6 and not self.rbl_var.get():
+                self.rbl_var.set(True)
+                self._toggle_rbl()
+        except ValueError:
+            pass
+
     def update_defect_ui_state(self):
         """Disables Y coordinate for circular shape where symmetry holds."""
         if self.shape_var.get() == "circ":
@@ -286,15 +318,30 @@ class MainApplication(tk.Frame):
         self.q_var = tk.StringVar(value="1.0")
         ttk.Entry(self.physical_params_frame, textvariable=self.q_var).grid(row=row, column=1, sticky="ew", padx=5, pady=5)
 
+        # Target compliance (beta_target)
+        row = row + 1
+        ttk.Label(self.physical_params_frame, text="Target compliance (beta):").grid(row=row, column=0, sticky="w",
+                                                                                     padx=5, pady=5)
+        self.beta_target_var = tk.StringVar(value="1.1")
+        self.beta_entry = ttk.Entry(self.physical_params_frame, textvariable=self.beta_target_var)
+        self.beta_entry.grid(row=row, column=1, sticky="ew", padx=5, pady=5)
+
+        # Check input when user presses Enter or clicks away
+        self.beta_entry.bind("<FocusOut>", self._on_beta_change)
+        self.beta_entry.bind("<Return>", self._on_beta_change)
+
         # Rigid Backing Layer (RBL)
         row = row + 1
         self.rbl_var = tk.BooleanVar()
-        ttk.Checkbutton(self.physical_params_frame, text="Rigid Backing Layer (RBL)", variable=self.rbl_var).grid(row=row, column=0, columnspan=2, sticky="w", padx=5, pady=5)
-
+        ttk.Checkbutton(self.physical_params_frame, text="Rigid Backing Layer (RBL)",
+                        variable=self.rbl_var, command=self._toggle_rbl).grid(row=row, column=0, columnspan=2,
+                                                                              sticky="w", padx=5, pady=5)
         # Graded stiffness (GRAD)
         row = row + 1
         self.grad_var = tk.BooleanVar()
-        ttk.Checkbutton(self.physical_params_frame, text="Graded stiffness (GRAD)", variable=self.grad_var).grid(row=row, column=0, columnspan=2, sticky="w", padx=5, pady=5)
+        ttk.Checkbutton(self.physical_params_frame, text="Graded stiffness (GRAD)",
+                        variable=self.grad_var, command=self._toggle_grad).grid(row=row, column=0, columnspan=2,
+                                                                                sticky="w", padx=5, pady=5)
 
     def create_solver_widgets(self):
         row = 0
@@ -302,12 +349,6 @@ class MainApplication(tk.Frame):
         ttk.Label(self.solver_frame, text="Solver method:").grid(row=row, column=0, sticky="w", padx=5, pady=5)
         self.method_var = tk.StringVar(value="FFT")
         ttk.Combobox(self.solver_frame, textvariable=self.method_var, values=["FFT", "Matrix"]).grid(row=row, column=1, sticky="ew", padx=5, pady=5)
-
-        # Target compliance (beta_target)
-        row = row + 1
-        ttk.Label(self.solver_frame, text="Target compliance (beta_target):").grid(row=row, column=0, sticky="w", padx=5, pady=5)
-        self.beta_target_var = tk.StringVar(value="1.1")
-        ttk.Entry(self.solver_frame, textvariable=self.beta_target_var).grid(row=row, column=1, sticky="ew", padx=5, pady=5)
 
 if __name__ == "__main__":
     root = tk.Tk()
