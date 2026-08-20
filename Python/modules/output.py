@@ -60,7 +60,7 @@ def _plot_results(P, G, S):
         ax1.legend()
 
     ax1.grid(True)
-    ax1.set_xlabel('Dimensionless Displacement (u/a)')
+    ax1.set_xlabel(r'Dimensionless displacement ($u/u_{ref}$)')
     ax1.set_ylabel('Normalized Force (F/(Nf_max))')
     ax1.set_title(rf"Force-Displacement Response ($\delta$={P['delta']:.2f}, $\alpha$={P['alpha']:.2f})")
 
