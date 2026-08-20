@@ -52,7 +52,7 @@ function plot_results(P, G, S)
     end
     
     grid on;
-    xlabel('Dimensionless Displacement (u/a)');
+    xlabel('Dimensionless Displacement (u_0 / u_{ref})');
     ylabel('Normalized Force (F/(Nf_{max}))');
     title('Force-Displacement Response');
     subtitle(sprintf('\\delta=%.2f, \\alpha=%.2f', P.delta, P.alpha));
