@@ -45,9 +45,11 @@ pip install -r requirements.txt
 
 The Python implementation features an interactive GUI built with Tkinter. It allows users to easily input geometry, adjust defect mapping, and tweak physical parameters like dimensionless spacing and Poisson's ratio. Once the simulation runs, the application renders the adhesive topology and the resulting force-displacement curve in dedicated tabs.
 
-<img width="964" height="866" alt="Python_gui" src="https://github.com/user-attachments/assets/164c3050-b8b6-4fde-91d8-76b952917f82" />
+<img width="1440" height="868" alt="image" src="https://github.com/user-attachments/assets/8b894bdd-56df-4317-8c02-d4f39412595c" />
 
-<img width="964" height="866" alt="Python_gui2" src="https://github.com/user-attachments/assets/0fd378f2-1e4e-4aff-80de-50d8b4fc9ce2" />
+<img width="1440" height="868" alt="image" src="https://github.com/user-attachments/assets/0a309982-2159-4e2f-871c-61a04eee36fb" />
+
+<img width="1440" height="868" alt="image" src="https://github.com/user-attachments/assets/e9b01654-89c1-4f45-b93d-6e6ce3a9d64c" />
 
 
 ## 📝 Citation
