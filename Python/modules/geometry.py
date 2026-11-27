@@ -11,10 +11,14 @@ def geometry(P):
 
     Returns:
         dict: A dictionary 'G' containing coordinates, masks, and grid dimensions.
+              New in this version:
+                G['N0']        number of lattice sites inside the patch BEFORE the defect
+                               (force normalisation count, "N_0" in the figure captions)
+                G['delta_eff'] actual removed fraction 1 - N_active/N0
     """
     G = {}
 
-    # --- 1. Grid inizialization ---
+    # --- 1. Grid initialization ---
     if P['fib_distr'].lower() == 'triang':
         G['Nx'] = 2*P['n']
         ny = int(np.floor(P['n']*2/np.sqrt(3)))
@@ -28,7 +32,7 @@ def geometry(P):
     y_range = np.arange(G['Ny'])
     X_grid, Y_grid = np.meshgrid(x_range, y_range, indexing='xy')
 
-    # --- 2. Mapping to physical coordinates (centered at 0) ---
+    # --- 2. Mapping to physical coordinates (centered at 0, units of d) ---
     X_shift = X_grid - (G['Nx']-1)/2
     Y_shift = Y_grid - (G['Ny']-1)/2
     if P['fib_distr'].lower() == 'triang':
@@ -58,6 +62,9 @@ def geometry(P):
         G['mask_shape'] = (np.abs(G['coords'][:, 0]) > R) | \
                         (np.abs(G['coords'][:, 1]) > R)
 
+    # Number of fibrils of the defect-free patch (normalisation count N0)
+    G['N0'] = int(np.sum(~G['mask_lattice_void'] & ~G['mask_shape']))
+
     # Defect mask
     G['mask_defect'] = np.zeros(G['N_grid'], dtype=bool)
     if P['delta'] > 0:
@@ -72,7 +79,9 @@ def geometry(P):
     G['mask_passive'] = G['mask_lattice_void'] | G['mask_shape'] | G['mask_defect']
     G['mask_active'] = ~G['mask_passive']
 
-    G['N_active'] = np.sum(G['mask_active'])
-    print(f"Geometry: {P['fib_distr']} Grid ({G['Nx']}x{G['Ny']}) | Active Fibrils: {G['N_active']}")
+    G['N_active'] = int(np.sum(G['mask_active']))
+    G['delta_eff'] = 1.0 - G['N_active'] / G['N0']
+    print(f"Geometry: {P['fib_distr']} Grid ({G['Nx']}x{G['Ny']}) | N0 = {G['N0']} | "
+          f"Active fibrils: {G['N_active']} | removed fraction delta_eff = {G['delta_eff']:.4f}")
 
     return G
