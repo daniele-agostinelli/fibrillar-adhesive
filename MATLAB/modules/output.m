@@ -15,6 +15,7 @@ function output(P, G, S, mode)
     fprintf('Output: Simulation Complete.\n');
     fprintf('        Max Normalized Force: %.4f\n', S.F_max);
     fprintf('        Displacement at Max:  %.4f\n', S.u_at_Fmax);
+    fprintf('        (force normalized by N0 = %d fibrils; max F/(N_active fmax) = %.4f)\n', G.N0, max(S.F_history_active));
 
     % --- 2. Visualization (Plotting) ---
     if strcmpi(mode, 'plot') || strcmpi(mode, 'both')
@@ -46,14 +47,14 @@ function plot_results(P, G, S)
         'VerticalAlignment', 'bottom');
     
     % Scaling law reference (if no defect)
-    if P.delta == 0 && P.alpha > 0
+    if P.delta == 0 && P.alpha > 0 && S.Lambda == 0   % defect-free, aligned loading
         F_theory = 1 / sqrt(P.beta);
         yline(F_theory, '--b', 'Theory (1/\surd\beta)');
     end
     
     grid on;
     xlabel('Dimensionless Displacement (u_0 / u_{ref})');
-    ylabel('Normalized Force (F/(Nf_{max}))');
+    ylabel('Normalized Force (F/(N_0 f_{max}))');
     title('Force-Displacement Response');
     subtitle(sprintf('\\delta=%.2f, \\alpha=%.2f', P.delta, P.alpha));
     
@@ -61,7 +62,7 @@ function plot_results(P, G, S)
     nexttile;
     visualize_topology(G);
     title('Adhesive Topology');
-    subtitle(sprintf('Shape: %s | Defect: %.1f%%', P.shape, P.delta*100));
+    subtitle(sprintf('Shape: %s | removed fraction: %.1f%%', char(P.shape), G.delta_eff*100));
     
     drawnow;
 end
@@ -89,6 +90,7 @@ function visualize_topology(G)
     end
     
     % 3. Plot Defect Region
+    h1 = []; h2 = [];
     if any(G.mask_defect)
         h1 = plot(G.coords(~mask_outside & G.mask_defect & ~G.mask_lattice_void, 1), ...
              G.coords(~mask_outside & G.mask_defect & ~G.mask_lattice_void, 2), ...
@@ -105,8 +107,11 @@ function visualize_topology(G)
     xlabel('X / a');
     ylabel('Y / a');
     
-    % Show legend
-    legend([h1 h2], {'Active Fibril', 'Defect'}, 'Location', 'best');
+    % Show legend (only for the groups that exist; labels match the handles)
+    hh = [h2 h1]; ll = {};
+    if ~isempty(h2), ll{end+1} = 'Active fibril'; end
+    if ~isempty(h1), ll{end+1} = 'Defect'; end
+    legend(hh, ll, 'Location', 'best');
 end
 
 % =========================================================================
@@ -116,7 +121,7 @@ function save_data(P, G, S)
     % Determine Filename based on timestamp and parameters
     timestamp = datestr(now, 'yyyy-mm-dd_HH-MM');
     fname = sprintf('Sim_Beta%.1f_Def%.2f_%s.mat', ...
-        P.beta_calc, P.delta, timestamp);
+        P.beta, P.delta, timestamp);
     
     % Folder management
     if ~exist('results', 'dir'), mkdir('results'); end
