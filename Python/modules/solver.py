@@ -1,186 +1,269 @@
+import warnings
 import numpy as np
+from scipy.linalg import cho_factor, cho_solve
 from scipy.sparse.linalg import cg, LinearOperator
-from scipy.fft import fft2, ifft2
 
-# =========================================================================
-# HELPER: Tilt displacement vector construction
-# =========================================================================
-def _build_tilt_displacement(P, G):
-    X_phys = G['coords'][:, 0]
-    Y_phys = G['coords'][:, 1]
-
-    # Assuming theta >= 0, the "leading edge" (highest point) is at min(X).
-    # Note: If you use negative theta, you might want to shift relative to max(X).
-    X_ref = X_phys - np.min(X_phys)
-    Y_ref = Y_phys - np.min(Y_phys)
-
-    d_a = P['d_a']
-    q = P['q']
-    return - q * d_a * ( X_ref * np.tan(P['theta_xz']) + Y_ref * np.tan(P['theta_yz']) )
-
-def _map_to_full(f_sub, mask, N):
-    f_full = np.zeros(N)
-    f_full[mask] = f_sub
-    return f_full
-
-# =========================================================================
-# HELPER: Direct matrix solver (small N)
-# =========================================================================
-def _solve_matrix(K, mask_attached, u_unit_full):
-    # Find indices relative to the dense matrix K['C_matrix']
-    active_fib = np.isin(K['map_active_indices'], np.where(mask_attached)[0])
-
-    C_sub = K['C_matrix'][np.ix_(active_fib, active_fib)]
-
-    grid_idx_attached = K['map_active_indices'][active_fib]
-    u_sub = u_unit_full[grid_idx_attached]
-
-    try:
-        f_active = np.linalg.solve(C_sub, u_sub)
-    except np.linalg.LinAlgError:
-        # Handle singular matrix case, returning zeros or a pseudoinverse result
-        f_active = np.zeros_like(u_sub)
-
-    return f_active
-
-# =========================================================================
-# HELPER: FFT-PCG solver (large N)
-# =========================================================================
-def _matvec_fft_operator(f_in, mask_attached, G, K):
-    F_grid = np.zeros(G['N_grid'])
-    F_grid[mask_attached] = f_in
-
-    F_2D = F_grid.reshape((G['Ny'], G['Nx']))
-
-    F_tran = fft2(F_2D, s=(K['N_fft_y'], K['N_fft_x']))
-    U_tran = F_tran * K['fft_kernel']
-    U_2D_padded = ifft2(U_tran)
-
-    start_x = G['Nx'] -1
-    end_x = start_x + G['Nx']
-    start_y = G['Ny'] -1
-    end_y = start_y + G['Ny']
-
-    U_bl_2D = U_2D_padded[start_y:end_y, start_x:end_x]
-    u_bl = np.real(U_bl_2D.ravel())
-
-    u_fib = K['C_fib'] * F_grid
-    u_total = u_bl + u_fib
-
-    return u_total[mask_attached]
-
-def _solve_fft_pcg(G, K, mask_attached, u_unit_full):
-    b = u_unit_full[mask_attached]
-    n_active = len(b)
-
-    def A_fun(f):
-        return _matvec_fft_operator(f, mask_attached, G, K)
-
-    A = LinearOperator((n_active, n_active), matvec=A_fun)
-
-    diag_term = K['C_fib'][mask_attached] + K['alpha_hat'] * 16 / (3 * np.pi)
-
-    def M_fun(r):
-        return r / diag_term
-
-    M = LinearOperator((n_active, n_active), matvec=M_fun)
-
-    # Note: Scipy's cg returns a tuple (x, info)
-    f_iter, info = cg(A, b, rtol=1e-8, atol=1e-10, maxiter=200, M=M)
-    if info != 0:
-        print(f"Warning: cg did not converge. Info: {info}")
-
-    return _map_to_full(f_iter, mask_attached, G['N_grid'])
+from .kernel import bl_apply_fft, SELF
 
 
 # =========================================================================
-# Main Solver Function
+# HELPER: Tilt displacement vector (sign-agnostic reference)
+# =========================================================================
+def build_tilt_displacement(P, G):
+    """
+    Dimensionless misalignment profile  u_tilt_i = -[ (x_i/d) Lambda_xz + (y_i/d) Lambda_yz ],
+    shifted by a CONSTANT so that max_{i in A0} u_tilt_i = 0 over the INITIAL active set A0.
+    Hence u0 is the displacement of the first-contact (most stretched) fibril, for any sign of Lambda,
+    any patch shape and any defect position.  The constant is fixed once (A0 is never updated).
+    """
+    X, Y = G['coords'][:, 0], G['coords'][:, 1]          # coordinates in units of d
+    raw = -(X * P['Lambda_xz'] + Y * P['Lambda_yz'])
+    return raw - raw[G['mask_active']].max()
+
+
+# =========================================================================
+# LINEAR SYSTEM  C f = u   restricted to the attached set
+# =========================================================================
+class _LinearSystem:
+    """Solves C_AA f = rhs for the currently attached set A, in 'matrix' or 'fft' mode."""
+
+    def __init__(self, P, G, K):
+        self.G, self.K = G, K
+        self.matrix = P['method'].lower() == 'matrix'
+        self.pcg_rtol = P.get('pcg_rtol', 1e-10)
+        self.pcg_maxiter = P.get('pcg_maxiter', 1000)
+        self.n_solves = 0
+        self.pcg_iters = []            # iterations of every PCG solve
+        self.pcg_failures = 0
+
+    # ---- dense mode ------------------------------------------------------
+    def _solve_dense(self, att, rhs_list):
+        idx = np.flatnonzero(att)
+        pos = np.searchsorted(self.K['map_active_indices'], idx)
+        C_sub = self.K['C_matrix'][np.ix_(pos, pos)]
+        try:                                   # Cholesky: one factorisation for all right-hand sides,
+            cf = cho_factor(C_sub, check_finite=False)   # and a free positive-definiteness test
+        except np.linalg.LinAlgError as e:
+            raise RuntimeError("Compliance matrix is not positive definite (Cholesky failed). "
+                               "Check graded stiffness / parameters.") from e
+        out = []
+        for r in rhs_list:
+            f = np.zeros(self.G['N_grid'])
+            f[idx] = cho_solve(cf, r[idx], check_finite=False)
+            out.append(f)
+        self.n_solves += len(rhs_list)
+        return out
+
+    # ---- FFT + PCG mode --------------------------------------------------
+    def _solve_pcg(self, att, rhs_list, x0_list):
+        G, K = self.G, self.K
+        idx = np.flatnonzero(att)
+        n = len(idx)
+        ah, Cfib = K['alpha_hat'], K['C_fib']
+
+        def A_fun(f):
+            F = np.zeros(G['N_grid']); F[idx] = f
+            return (ah * bl_apply_fft(F, G, K) + Cfib * F)[idx]
+
+        A = LinearOperator((n, n), matvec=A_fun, dtype=float)
+        dterm = Cfib[idx] + ah * SELF
+        M = LinearOperator((n, n), matvec=lambda r: r / dterm, dtype=float)
+
+        out = []
+        for r, x0 in zip(rhs_list, x0_list):
+            count = [0]
+            def cb(_):
+                count[0] += 1
+            b = r[idx]
+            if not np.any(b):                      # trivial right-hand side
+                out.append(np.zeros(G['N_grid'])); continue
+            f, info = cg(A, b, x0=None if x0 is None else x0[idx],
+                         rtol=self.pcg_rtol, atol=0.0, maxiter=self.pcg_maxiter, M=M, callback=cb)
+            self.pcg_iters.append(count[0])
+            if info != 0:
+                self.pcg_failures += 1
+                warnings.warn(f"PCG did not converge (info={info}, {count[0]} iterations, n={n}).")
+            full = np.zeros(G['N_grid']); full[idx] = f
+            out.append(full)
+        self.n_solves += len(rhs_list)
+        return out
+
+    def solve(self, att, rhs_list, x0_list=None):
+        if self.matrix:
+            return self._solve_dense(att, rhs_list)
+        if x0_list is None:
+            x0_list = [None] * len(rhs_list)
+        return self._solve_pcg(att, rhs_list, x0_list)
+
+
+# =========================================================================
+# Main solver
 # =========================================================================
 def solver(P, G, K):
     """
-    Module 3: Event-driven simulation engine
+    Module 3: Event-driven quasi-static pull-off.
 
-    Performs the quasi-static pull-off simulation. It advances the prescribed
-    displacement (u0) analytically to the exact moment of the next fibril
-    detachment, rather than using fixed time steps.
+    For a fixed attached set A the response is linear: f(u0) = u0*f_flat + f_tilt.
+    Loop:
+      1. solve for f_flat, f_tilt on A (warm-started);
+      2. if some fibril is overloaded at the current u0 (avalanche): detach the MOST LOADED one
+         (or its ties) at fixed u0 and re-solve -- no simultaneous removal of several overloaded
+         fibrils unless P['avalanche']='batch';
+      3. otherwise advance u0 to the next detachment, record the pre-event force, and detach.
+    The force history stores BOTH the pre-event and the post-avalanche value at each event
+    displacement, so that a straight-line plot reproduces the true sawtooth.
 
-    INPUTS:
-       P : Configuration dictionary
-       G : Geometry dictionary (masks and dimensions)
-       K : Kernel dictionary (Compliance matrix or FFT kernel)
+    Options (P): 'avalanche' ('sequential' | 'batch'), 'tol_event' (1e-7), 'pcg_rtol' (1e-10),
+                 'pcg_maxiter' (1000), 'f_c' (reporting cap, see below).
+    Output S: u_history, F_history (normalised by N0 f_max), F_history_active (by N_active f_max),
+              F_max, u_at_Fmax, n_events, n_solves, pcg_iters, cap_active, f_min_seen, Lambda.
 
-     OUTPUT:
-       S : Dictionary containing simulation history
+    Optional snapshots (P['snapshots'] = True; used by the application figures): the force field f_i/f_max of
+    three states is stored in S['snap'][early|peak|drop], each a dict with
+      'u' : displacement u0/u_ref of the state       'F' : normalized force F/(N0 f_max)
+      'f' : [N_grid] f_i/f_max (NaN if the fibril is not attached)      'att' : [N_grid] attached mask
+    early : state at u0 = P['snap_early'] (absolute); if None/NaN, at u0 = P['snap_early_frac'] (default 1)
+            times the displacement of the first detachment (default: onset of the first detachment)
+    peak  : pre-event state of the maximum force
+    drop  : pre-event state of the avalanche with the largest force drop AFTER the peak (= peak if none)
+
+    Buckling cap: P['f_c'] only modifies the REPORTED force (post-processing heuristic); the
+    equilibrium is not re-solved with buckled fibrils.  S['cap_active'] tells whether it ever acted.
     """
     print(f"Solver: Starting event-driven loop ({P['method']} mode)...")
+    tol = P.get('tol_event', 1e-7)
+    batch = P.get('avalanche', 'sequential').lower() == 'batch'
+    f_c = P.get('f_c', -np.inf)
+    N0, Nact = G['N0'], G['N_active']
 
-    # --- 1. Initialization ---
-    mask_detached = G['mask_passive'].copy()
-    u_current = 0
-    u_hist = [0]
-    F_hist = [0]
+    u_tilt = build_tilt_displacement(P, G)
+    u_flat = np.ones(G['N_grid'])
 
-    u_tilt_full = K['alpha_hat'] * _build_tilt_displacement(P, G)
-    u_flat_full = np.ones(G['N_grid'])
+    Lam = np.hypot(P['Lambda_xz'], P['Lambda_yz'])      # stretch difference between neighboring fibrils / u_ref (Lambda = d~ s tan(theta))
+    print(f"Solver: misalignment Lambda = d~ s tan(theta) = {Lam:.4g} per fibril spacing")
 
-    while np.sum(~mask_detached) > 0:
-        mask_attached = ~mask_detached
+    LS = _LinearSystem(P, G, K)
+    att = ~G['mask_passive']
+    u = 0.0
+    u_hist, F_hist, F_hist_act = [0.0], [0.0], [0.0]
+    cap_active, f_min_seen, terminated_early = False, np.inf, False
+    f_flat_prev = f_tilt_prev = None
+    in_aval = False
 
-        #  --- 2. Solve two linear systems (superposition) ---
-        # System 1: Response to flat pull (u=1)
-        # System 2: Response to fixed tilt (u = u_tilt)
-        if P['method'].lower() == 'matrix':
-            f_flat = _solve_matrix(K, mask_attached, u_flat_full)
-            f_tilt = _solve_matrix(K, mask_attached, u_tilt_full)
-            f_flat_full = _map_to_full(f_flat, mask_attached, G['N_grid'])
-            f_tilt_full = _map_to_full(f_tilt, mask_attached, G['N_grid'])
+    # Optional snapshots of the force field (see docstring)
+    snap_on = bool(P.get('snapshots', False))
+    snap = dict(early=None, peak=None, drop=None)
+    snap_pre, snap_Fpk, snap_best_drop = None, -np.inf, 0.0
+    u_early = P.get('snap_early', None)
+    u_early = np.nan if u_early is None else float(u_early)
+    early_frac = P.get('snap_early_frac', 1.0)
+
+    def make_snap(u_, f, att_):
+        return dict(u=u_, F=np.nan, f=f, att=att_)
+
+    def track(f_cur):
+        # lowest force over the states visited after the first advance (pre-event, intermediate avalanche
+        # states, post-avalanche).  If it is >= f_c, the linear solution coincides with the nonlinear
+        # (buckling) solution at every one of these states.
+        nonlocal cap_active, f_min_seen
+        fm = f_cur[att].min()
+        f_min_seen = min(f_min_seen, fm)
+        if np.isfinite(f_c) and fm < f_c:
+            cap_active = True
+
+    def report(f_cur):
+        f = f_cur[att].copy()
+        if np.isfinite(f_c):
+            f[f < f_c] = f_c          # reporting heuristic only
+        return f.sum()
+
+    def record(u_, Fsum):
+        u_hist.append(u_); F_hist.append(Fsum / N0); F_hist_act.append(Fsum / Nact)
+
+    while att.any():
+        # --- 1. two linear systems on the current attached set (superposition) ---
+        f_flat, f_tilt = LS.solve(att, [u_flat, u_tilt], [f_flat_prev, f_tilt_prev])
+        f_flat_prev, f_tilt_prev = f_flat, f_tilt
+
+        f_cur = u * f_flat + f_tilt
+        fmax = f_cur[att].max()
+        if in_aval:
+            track(f_cur)
+
+        if fmax < 1.0 - tol:
+            # --- stable at the current u0 ---
+            if in_aval:                       # close the avalanche: post-detachment force at fixed u0
+                record(u, report(f_cur)); in_aval = False
+                if snap_on and snap_pre['F'] - F_hist[-1] > snap_best_drop:     # largest drop after the peak
+                    snap_best_drop = snap_pre['F'] - F_hist[-1]; snap['drop'] = snap_pre
+            # --- 3. next event ---
+            valid = att & (f_flat > np.finfo(float).eps)
+            if not valid.any():               # guard: no fibril can be loaded further
+                warnings.warn("No attached fibril carries positive flat-pull force: stopping. "
+                              "Check positive definiteness of the compliance operator.")
+                terminated_early = True
+                break
+            crit = np.full(G['N_grid'], np.inf)
+            crit[valid] = (1.0 - f_tilt[valid]) / f_flat[valid]
+            u_prev = u
+            u = max(crit.min(), u)
+            if snap_on and snap['early'] is None:   # early state: exact, since f is linear in u0 between events
+                if np.isnan(u_early):
+                    u_early = early_frac * u
+                if u_prev <= u_early <= u:
+                    snap['early'] = make_snap(u_early, u_early * f_flat + f_tilt, att.copy())
+            f_cur = u * f_flat + f_tilt
+            track(f_cur)
+            record(u, report(f_cur))          # pre-event force
+            in_aval = True
+            fmax = f_cur[att].max()
+            if snap_on:
+                snap_pre = make_snap(u, f_cur, att.copy()); snap_pre['F'] = F_hist[-1]
+                if snap_pre['F'] > snap_Fpk:    # new peak: only drops after it count
+                    snap_Fpk = snap_pre['F']; snap['peak'] = snap_pre; snap['drop'] = None; snap_best_drop = 0.0
+
+        # --- 2. detach (always at least the most loaded fibril, plus its ties) ---
+        if batch:
+            sel = att & (f_cur >= 1.0 - tol)
         else:
-            f_flat_full = _solve_fft_pcg(G, K, mask_attached, u_flat_full)
-            f_tilt_full = _solve_fft_pcg(G, K, mask_attached, u_tilt_full)
+            sel = att & (f_cur >= fmax * (1.0 - tol))
+        att = att & ~sel
 
-        # --- 3. Critical event detection ---
-        critical_disps = np.full(G['N_grid'], np.inf)
-        valid_check = mask_attached & (f_flat_full > np.finfo(float).eps)
+    if in_aval and not att.any():
+        record(u, 0.0)                        # everything detached: post-avalanche force is zero
+        if snap_on and snap_pre['F'] > snap_best_drop:
+            snap['drop'] = snap_pre
 
-        numerator = 1.0 - f_tilt_full[valid_check]
-        denominator = f_flat_full[valid_check]
-        critical_disps[valid_check] = numerator / denominator
-
-        u_next = np.min(critical_disps)
-
-        # --- 4. Avalanche handling and state update ---
-        tol = 1e-6
-        if u_next <= u_current * (1 + tol):
-            to_detach = mask_attached & (critical_disps <= u_current * (1 + tol))
-            mask_detached[to_detach] = True
-            continue
-
-        u_current = u_next
-        f_current = u_current * f_flat_full + f_tilt_full
-
-        # Handle buckling (if f_c is defined, compressive loads are capped)
-        if P['f_c'] != -np.inf:
-            f_current[f_current < P['f_c']] = P['f_c']
-
-        F_total_norm = np.sum(f_current[mask_attached]) / G['N_active']
-
-        u_hist.append(u_current)
-        F_hist.append(F_total_norm)
-
-        to_detach = mask_attached & (critical_disps <= u_next * (1 + tol))
-        mask_detached[to_detach] = True
-
-    u_hist.append(u_current + 1e-9)
-    F_hist.append(0)
-
-    # Prepare output
-    S = {}
-    S['u_history'] = np.array(u_hist)
-    S['F_history'] = np.array(F_hist)
-    max_F_idx = np.argmax(S['F_history'])
-    S['F_max'] = S['F_history'][max_F_idx]
-    S['u_at_Fmax'] = S['u_history'][max_F_idx]
-
-    print(f"Solver: Finished. F_max = {S['F_max']:.4f} at u = {S['u_at_Fmax']:.4f}")
-
+    S = dict(u_history=np.array(u_hist), F_history=np.array(F_hist),
+             F_history_active=np.array(F_hist_act))
+    i = int(np.argmax(S['F_history']))
+    S['F_max'], S['u_at_Fmax'] = S['F_history'][i], S['u_history'][i]
+    S.update(n_events=len(u_hist) // 2, n_solves=LS.n_solves, pcg_iters=np.array(LS.pcg_iters),
+             pcg_failures=LS.pcg_failures, cap_active=cap_active, f_min_seen=f_min_seen,
+             Lambda=Lam, terminated_early=terminated_early)
+    if snap_on:
+        if snap['drop'] is None:
+            snap['drop'] = snap['peak']
+        if snap['early'] is None:
+            warnings.warn(f"Early snapshot not reached (u0 = {u_early:g} > last event): S['snap']['early'] is None.")
+        for k, s_ in snap.items():
+            if s_ is not None:     # store the force field of attached fibrils only, normalized by f_max
+                f_ = np.full(G['N_grid'], np.nan); f_[s_['att']] = s_['f'][s_['att']]
+                fr = s_['f'].copy()
+                if np.isfinite(f_c):
+                    fr[fr < f_c] = f_c
+                s_['F'] = fr[s_['att']].sum() / N0
+                s_['f'] = f_
+        S['snap'] = snap
+    msg = f"Solver: Finished. F_max = {S['F_max']:.4f} (F/N0 fmax) at u = {S['u_at_Fmax']:.4f}"
+    if len(LS.pcg_iters):
+        msg += f" | PCG iterations: mean {np.mean(LS.pcg_iters):.1f}, max {np.max(LS.pcg_iters)}"
+    print(msg)
+    if cap_active:
+        warnings.warn(f"Linear solution violates the buckling bound f_c = {f_c:g} (min f = {f_min_seen:.3g}) "
+                      "at some event state. f_c only modifies the REPORTED force (equilibrium is not re-solved): "
+                      "results are approximate.")
+    elif np.isfinite(f_c):
+        print(f"Solver: buckling bound never violated at event states (min f = {f_min_seen:.3g} >= f_c): "
+              f"linear solution is exact for the buckling model.")
     return S
