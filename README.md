@@ -53,4 +53,5 @@ The Python implementation features an interactive GUI built with Tkinter. It all
 
 
 ## 📝 Citation
-If you find this code or our methodology useful in your research, please consider citing our paper: TO APPEAR
+If you find this code or our methodology useful in your research, please consider citing our paper: 
+https://doi.org/10.48550/arXiv.2612.03540 (preprint)
